@@ -3,13 +3,32 @@ const express = require('express');
 const cors = require('cors');
 const bodyParser = require('body-parser');
 const { Pool } = require('pg');
+const rateLimit = require('express-rate-limit');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const port = process.env.PORT || 3000;
 
+// Rate Limiting
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // Limit each IP to 10 requests per `window` (here, per 15 minutes)
+  message: { error: 'Too many requests from this IP, please try again after 15 minutes.' }
+});
+
 // Middleware
 app.use(cors());
 app.use(bodyParser.json());
+app.use('/api/', apiLimiter); // Apply rate limiter to all API routes
+
+// Nodemailer Transporter Configuration
+const transporter = nodemailer.createTransport({
+  service: 'gmail', // or another service like sendgrid
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS
+  }
+});
 
 // AWS RDS Database configuration (PostgreSQL)
 // IMPORTANT: Use environment variables, do not hardcode credentials
@@ -44,11 +63,25 @@ const initDb = async () => {
 
 // Check DB connection on startup
 pool.connect()
-  .then(() => {
-    console.log('Connected to AWS RDS PostgreSQL Database successfully!');
-    initDb();
+  .then(client => {
+    client.query('SELECT NOW()')
+      .then(res => {
+        console.log(`✅ SUCCESS: Connected to AWS RDS PostgreSQL Database!`);
+        console.log(`📊 DB Host: ${process.env.DB_HOST}`);
+        console.log(`⏰ Server Time: ${res.rows[0].now}`);
+        client.release();
+        initDb();
+      })
+      .catch(err => {
+        console.error('❌ ERROR executing test query on RDS DB:', err.message);
+        client.release();
+      });
   })
-  .catch(err => console.error('Connection error with RDS DB:', err.message));
+  .catch(err => {
+    console.error('❌ FAILED to connect to AWS RDS PostgreSQL Database.');
+    console.error('⚠️ Please check your IP in the AWS Security Group inbound rules!');
+    console.error('Details:', err.message);
+  });
 
 
 // API Route: Handle Contact Form Submission
@@ -72,6 +105,21 @@ app.post('/api/contact', async (req, res) => {
     
     const result = await pool.query(query, values);
     
+    // Send Email Notification
+    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+      try {
+        await transporter.sendMail({
+          from: process.env.EMAIL_USER,
+          to: process.env.EMAIL_USER, // Send to yourself
+          subject: `New Portfolio Contact from ${name}`,
+          text: `You received a new message from your portfolio website.\n\nName: ${name}\nEmail: ${email}\n\nMessage:\n${message}`,
+        });
+        console.log(`Email notification sent for contact ID: ${result.rows[0].id}`);
+      } catch (emailErr) {
+        console.error('Failed to send email notification:', emailErr);
+      }
+    }
+
     res.status(201).json({ 
       success: true,
       message: 'Message stored in database successfully!',
