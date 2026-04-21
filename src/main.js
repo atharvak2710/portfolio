@@ -145,7 +145,7 @@ if (contactForm) {
     try {
       // Assuming the backend is running on the same domain but /api/contact, or localhost:3000
       // If no backend is provided yet, we simulate or use standard fetch
-      const response = await fetch('http://localhost:3000/api/contact', {
+      const response = await fetch('http://13.62.104.25:3000/api/contact', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
